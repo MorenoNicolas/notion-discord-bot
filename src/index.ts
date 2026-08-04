@@ -122,6 +122,18 @@ function extractAssigneeEmail(page: PageObjectResponse): string | undefined {
     const text = property.rich_text.map((t) => t.plain_text).join("").trim();
     return text.length > 0 ? text.toLowerCase() : undefined;
   }
+  if (property?.type === "people") {
+    const person = property.people[0];
+    if (person && "person" in person && person.person?.email) {
+      return person.person.email.trim().toLowerCase();
+    }
+    if (person) {
+      console.warn(
+        `[WARN] La persona asignada en la página ${page.id} no tiene email visible. Revisá que la integración "CONEXION NICO" tenga habilitado "Read user information including email addresses" en https://www.notion.so/my-integrations`
+      );
+    }
+    return undefined;
+  }
 
   console.warn(
     `[WARN] Propiedad "${ASSIGNEE_PROPERTY}" no encontrada o de tipo inesperado en la página ${page.id}.`
