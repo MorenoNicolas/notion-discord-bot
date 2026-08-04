@@ -1,0 +1,29 @@
+{
+  "name": "notion-discord-bot",
+  "version": "1.0.0",
+  "description": "Sincroniza tickets nuevos de una base de datos de Notion y notifica a un canal de Discord via webhook.",
+  "main": "dist/index.js",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/index.js",
+    "sync": "npm run build && npm run start"
+  },
+  "keywords": [
+    "notion",
+    "discord",
+    "webhook",
+    "tickets"
+  ],
+  "license": "ISC",
+  "dependencies": {
+    "@notionhq/client": "^2.2.15",
+    "dotenv": "^16.4.5"
+  },
+  "devDependencies": {
+    "@types/node": "^20.14.9",
+    "typescript": "^5.5.3"
+  }
+}
