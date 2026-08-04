@@ -8,9 +8,12 @@ import type {
 const NOTIFIED_PROPERTY = "Discord Notificado";
 const STATUS_PROPERTY = "Estado";
 const PRIORITY_PROPERTY = "Prioridad";
+const ASSIGNEE_PROPERTY = "Asignado a";
 
 const DELAY_BETWEEN_TICKETS_MS = 350;
 const DISCORD_RATE_LIMIT_RETRIES = 1;
+
+type EmailRoleMap = Record<string, string>;
 
 interface TicketData {
   pageId: string;
@@ -18,6 +21,7 @@ interface TicketData {
   url: string;
   status: string;
   priority: string;
+  assigneeEmail: string | undefined;
 }
 
 function getRequiredEnv(name: string): string {
@@ -30,6 +34,34 @@ function getRequiredEnv(name: string): string {
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function parseEmailRoleMap(raw: string | undefined): EmailRoleMap {
+  if (!raw) return {};
+
+  try {
+    const parsed = JSON.parse(raw);
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+      throw new Error("El JSON no es un objeto plano de email -> roleId.");
+    }
+
+    const map: EmailRoleMap = {};
+    for (const [email, roleId] of Object.entries(parsed)) {
+      if (typeof roleId === "string") {
+        map[email.trim().toLowerCase()] = roleId;
+      } else {
+        console.warn(`[WARN] EMAIL_ROLE_MAP: valor inválido para "${email}", se omite.`);
+      }
+    }
+    return map;
+  } catch (error) {
+    console.warn(
+      `[WARN] EMAIL_ROLE_MAP no se pudo parsear (${
+        error instanceof Error ? error.message : String(error)
+      }). Se usará como si estuviera vacío.`
+    );
+    return {};
+  }
 }
 
 function extractTitle(page: PageObjectResponse): string {
@@ -80,6 +112,23 @@ function extractPriorityName(page: PageObjectResponse): string {
   return "Sin prioridad";
 }
 
+function extractAssigneeEmail(page: PageObjectResponse): string | undefined {
+  const property = page.properties[ASSIGNEE_PROPERTY];
+
+  if (property?.type === "email") {
+    return property.email?.trim().toLowerCase() || undefined;
+  }
+  if (property?.type === "rich_text") {
+    const text = property.rich_text.map((t) => t.plain_text).join("").trim();
+    return text.length > 0 ? text.toLowerCase() : undefined;
+  }
+
+  console.warn(
+    `[WARN] Propiedad "${ASSIGNEE_PROPERTY}" no encontrada o de tipo inesperado en la página ${page.id}.`
+  );
+  return undefined;
+}
+
 function colorForPriority(priority: string): number {
   const normalized = priority.toLowerCase();
 
@@ -102,7 +151,29 @@ function extractTicketData(page: PageObjectResponse): TicketData {
     url: page.url,
     status: extractStatusName(page),
     priority: extractPriorityName(page),
+    assigneeEmail: extractAssigneeEmail(page),
   };
+}
+
+function resolveRoleId(
+  ticket: TicketData,
+  emailRoleMap: EmailRoleMap,
+  fallbackRoleId: string | undefined
+): string | undefined {
+  if (ticket.assigneeEmail) {
+    const specificRoleId = emailRoleMap[ticket.assigneeEmail];
+    if (specificRoleId) return specificRoleId;
+
+    console.warn(
+      `[WARN] No hay rol mapeado para "${ticket.assigneeEmail}" (ticket "${ticket.title}"). Usando rol general de respaldo.`
+    );
+  } else {
+    console.warn(
+      `[WARN] Ticket "${ticket.title}" sin email asignado. Usando rol general de respaldo.`
+    );
+  }
+
+  return fallbackRoleId;
 }
 
 async function fetchUnnotifiedTickets(
@@ -219,7 +290,8 @@ async function main(): Promise<void> {
   const notionApiKey = getRequiredEnv("NOTION_API_KEY");
   const notionDatabaseId = getRequiredEnv("NOTION_DATABASE_ID");
   const discordWebhookUrl = getRequiredEnv("DISCORD_WEBHOOK_URL");
-  const discordRoleId = process.env.DISCORD_ROLE_ID || undefined;
+  const fallbackRoleId = process.env.DISCORD_ROLE_ID || undefined;
+  const emailRoleMap = parseEmailRoleMap(process.env.EMAIL_ROLE_MAP);
 
   const notion = new Client({ auth: notionApiKey });
 
@@ -241,7 +313,8 @@ async function main(): Promise<void> {
     );
 
     try {
-      await sendDiscordNotification(discordWebhookUrl, ticket, discordRoleId);
+      const roleId = resolveRoleId(ticket, emailRoleMap, fallbackRoleId);
+      await sendDiscordNotification(discordWebhookUrl, ticket, roleId);
       console.log(`[INFO] Notificación enviada a Discord para "${ticket.title}".`);
 
       await markTicketAsNotified(notion, ticket.pageId);
